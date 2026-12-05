@@ -61,6 +61,33 @@ serve(async (req) => {
     // Route: Queue activation request
     if (req.method === 'POST' && path === 'activate-package') {
       const { orderId, providerName, receiverPhone } = await req.json();
+      // Salaam direct orders can only be dispatched by the trusted server.
+      // Existing non-Salaam activation and device routes remain unchanged.
+      const { data: salaamIntent, error: salaamIntentError } = await supabase
+        .from('salaam_direct_topup_intents')
+        .select('order_id, receiver_phone, provider_id, dispatch_state')
+        .eq('order_id', orderId)
+        .maybeSingle();
+      if (salaamIntentError) {
+        return new Response(JSON.stringify({error:'Activation validation unavailable'}), {status:503,headers:{...corsHeaders,'Content-Type':'application/json'}});
+      }
+      if (salaamIntent) {
+        const presented = req.headers.get('Authorization') || '';
+        const expected = 'Bearer ' + supabaseServiceKey;
+        const encoder = new TextEncoder();
+        const [x,y] = await Promise.all([crypto.subtle.digest('SHA-256',encoder.encode(presented)),crypto.subtle.digest('SHA-256',encoder.encode(expected))]);
+        const a = new Uint8Array(x), b = new Uint8Array(y);
+        let diff = 0;
+        for (let i=0;i<a.length;i++) diff |= a[i]^b[i];
+        if (!supabaseServiceKey || diff !== 0) {
+          return new Response(JSON.stringify({error:'Unauthorized'}), {status:401,headers:{...corsHeaders,'Content-Type':'application/json'}});
+        }
+        const {data: verifiedProvider,error: verifiedProviderError} = await supabase.from('providers_config').select('provider_name,is_active').eq('id',salaamIntent.provider_id).maybeSingle();
+        if (verifiedProviderError || !verifiedProvider?.is_active || salaamIntent.dispatch_state !== 'processing' || receiverPhone !== salaamIntent.receiver_phone || providerName !== verifiedProvider.provider_name) {
+          return new Response(JSON.stringify({error:'Salaam activation requires review'}), {status:409,headers:{...corsHeaders,'Content-Type':'application/json'}});
+        }
+      }
+
 
       console.log('Queueing activation:', { orderId, providerName, receiverPhone });
 
