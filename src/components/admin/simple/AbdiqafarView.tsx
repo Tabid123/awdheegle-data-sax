@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useRealtimeRefresh } from '@/hooks/useRealtimeRefresh';
-import { LazyFallback, EmptyState, SearchInput, Paginator, usePagedList, formatPhone, formatDate, formatTime } from './shared';
+import { LazyFallback, EmptyState, FilterRow, SearchInput, Paginator, usePagedList, formatPhone, formatDate, formatTime } from './shared';
 import { CheckCircle, XCircle, RotateCcw, Clock, ChevronDown, X } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -61,20 +61,20 @@ const getOrderType = (order: Pick<OrderDetail, 'payment_source' | 'delivery_note
 
   switch (source.toLowerCase()) {
     case 'ussd_online':
-      return { label: 'Online', detail: 'Online', color: 'bg-blue-100 text-blue-700' };
+      return { key: 'ussd_online', label: 'Online', detail: 'Online', color: 'bg-blue-100 text-blue-700' };
     case 'sms_offline':
-      return { label: 'Offline', detail: 'Offline (SMS)', color: 'bg-orange-100 text-orange-700' };
+      return { key: 'sms_offline', label: 'Offline', detail: 'Offline (SMS)', color: 'bg-orange-100 text-orange-700' };
     case 'manual':
-      return { label: 'Manual', detail: 'Manual', color: 'bg-purple-100 text-purple-700' };
+      return { key: 'manual', label: 'Manual', detail: 'Manual', color: 'bg-purple-100 text-purple-700' };
     case 'auto_topup':
-      return { label: 'AutoTop', detail: 'Auto Top-Up', color: 'bg-cyan-100 text-cyan-700' };
+      return { key: 'auto_topup', label: 'AutoTop', detail: 'Auto Top-Up', color: 'bg-cyan-100 text-cyan-700' };
     case 'salaam bank':
     case 'salaam_bank':
     case 'bank_auto':
     case 'bank_manual':
-      return { label: 'Salaam Bank', detail: 'Salaam Bank', color: 'bg-emerald-100 text-emerald-700' };
+      return { key: 'salaam_bank', label: 'Salaam Bank', detail: 'Salaam Bank', color: 'bg-emerald-100 text-emerald-700' };
     default:
-      return { label: source, detail: source, color: 'bg-gray-100 text-gray-600' };
+      return { key: source.toLowerCase(), label: source, detail: source, color: 'bg-gray-100 text-gray-600' };
   }
 };
 
@@ -101,6 +101,7 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'pending' | 'delivered' | 'failed'>('all');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [retryDialog, setRetryDialog] = useState<{ id: string; receiver: string } | null>(null);
   const [retryPhone, setRetryPhone] = useState('');
@@ -226,7 +227,7 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
   useEffect(() => { loadOrders(); }, [loadOrders]);
   useRealtimeRefresh(['orders', 'delivery_queue'], loadOrders, 800, { notify: true, lang: isSo ? 'so' : 'en' });
 
-  const filtered = orders.filter(o => {
+  const filtered = orders.filter(o => typeFilter === 'all' || getOrderType(o).key === typeFilter).filter(o => {
     if (filter === 'pending') return o.delivery_status === 'pending' || o.delivery_status === 'processing';
     if (filter === 'delivered') return o.delivery_status === 'delivered';
     if (filter === 'failed') return o.delivery_status === 'failed' || o.delivery_status === 'timeout';
@@ -302,6 +303,27 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
   const deliveredCount = orders.filter(o => o.delivery_status === 'delivered').length;
   const failedCount = orders.filter(o => o.delivery_status === 'failed' || o.delivery_status === 'timeout').length;
 
+  // Order-type tabs, same taxonomy/labels as Dalabyada Maanta (OrderViews).
+  const typeCounts = orders.reduce<Record<string, number>>((acc, o) => {
+    const key = getOrderType(o).key;
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+  const knownTypeTabs = [
+    { key: 'ussd_online', label: 'Online' },
+    { key: 'sms_offline', label: 'Offline' },
+    { key: 'salaam_bank', label: 'Salaam Bank' },
+    { key: 'manual', label: 'Manual' },
+    { key: 'auto_topup', label: 'AutoTop' },
+  ];
+  const extraTypeTabs = Object.keys(typeCounts)
+    .filter(key => !knownTypeTabs.some(t => t.key === key))
+    .map(key => ({ key, label: getOrderType(orders.find(o => getOrderType(o).key === key)!).label }));
+  const typeTabs = [
+    { key: 'all', label: isSo ? 'Dhammaan' : 'All', count: orders.length },
+    ...[...knownTypeTabs, ...extraTypeTabs].map(t => ({ ...t, count: typeCounts[t.key] || 0 })),
+  ];
+
   return (
     <div className="space-y-3">
       {/* Date range */}
@@ -349,6 +371,8 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
           Fashil
         </button>
       </div>
+
+      <FilterRow filters={typeTabs} activeKey={typeFilter} onSelect={setTypeFilter} activeColor="bg-blue-500" />
 
       <SearchInput value={search} onChange={setSearch} placeholder={isSo ? 'Raadi lambarka...' : 'Search phone...'} />
 
