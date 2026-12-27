@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useRealtimeRefresh } from '@/hooks/useRealtimeRefresh';
-import { LazyFallback, EmptyState, FilterRow, SearchInput, Paginator, usePagedList, formatPhone, formatDate, formatTime } from './shared';
+import { LazyFallback, EmptyState, SearchInput, Paginator, usePagedList, formatPhone, formatDate, formatTime } from './shared';
 import { CheckCircle, XCircle, RotateCcw, Clock, ChevronDown, X } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -101,7 +101,6 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'pending' | 'delivered' | 'failed'>('all');
-  const [typeFilter, setTypeFilter] = useState<string>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [retryDialog, setRetryDialog] = useState<{ id: string; receiver: string } | null>(null);
   const [retryPhone, setRetryPhone] = useState('');
@@ -227,7 +226,7 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
   useEffect(() => { loadOrders(); }, [loadOrders]);
   useRealtimeRefresh(['orders', 'delivery_queue'], loadOrders, 800, { notify: true, lang: isSo ? 'so' : 'en' });
 
-  const filtered = orders.filter(o => typeFilter === 'all' || getOrderType(o).key === typeFilter).filter(o => {
+  const filtered = orders.filter(o => {
     if (filter === 'pending') return o.delivery_status === 'pending' || o.delivery_status === 'processing';
     if (filter === 'delivered') return o.delivery_status === 'delivered';
     if (filter === 'failed') return o.delivery_status === 'failed' || o.delivery_status === 'timeout';
@@ -303,27 +302,6 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
   const deliveredCount = orders.filter(o => o.delivery_status === 'delivered').length;
   const failedCount = orders.filter(o => o.delivery_status === 'failed' || o.delivery_status === 'timeout').length;
 
-  // Order-type tabs, same taxonomy/labels as Dalabyada Maanta (OrderViews).
-  const typeCounts = orders.reduce<Record<string, number>>((acc, o) => {
-    const key = getOrderType(o).key;
-    acc[key] = (acc[key] || 0) + 1;
-    return acc;
-  }, {});
-  const knownTypeTabs = [
-    { key: 'ussd_online', label: 'Online' },
-    { key: 'sms_offline', label: 'Offline' },
-    { key: 'salaam_bank', label: 'Salaam Bank' },
-    { key: 'manual', label: 'Manual' },
-    { key: 'auto_topup', label: 'AutoTop' },
-  ];
-  const extraTypeTabs = Object.keys(typeCounts)
-    .filter(key => !knownTypeTabs.some(t => t.key === key))
-    .map(key => ({ key, label: getOrderType(orders.find(o => getOrderType(o).key === key)!).label }));
-  const typeTabs = [
-    { key: 'all', label: isSo ? 'Dhammaan' : 'All', count: orders.length },
-    ...[...knownTypeTabs, ...extraTypeTabs].map(t => ({ ...t, count: typeCounts[t.key] || 0 })),
-  ];
-
   return (
     <div className="space-y-3">
       {/* Date range */}
@@ -372,8 +350,6 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
         </button>
       </div>
 
-      <FilterRow filters={typeTabs} activeKey={typeFilter} onSelect={setTypeFilter} activeColor="bg-blue-500" />
-
       <SearchInput value={search} onChange={setSearch} placeholder={isSo ? 'Raadi lambarka...' : 'Search phone...'} />
 
       {loading ? <LazyFallback /> : filtered.length === 0 ? <EmptyState message={isSo ? 'Wax dalab ah lama helin' : 'No orders found'} /> : (
@@ -404,7 +380,9 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
                       <span className={`w-2 h-2 rounded-full flex-shrink-0 ${displayStatus === 'delivered' ? 'bg-green-500' : displayStatus === 'failed' || displayStatus === 'timeout' ? 'bg-red-500' : 'bg-yellow-400'}`} />
                       <span className="text-[11px] font-medium text-gray-800 dark:text-white truncate">{formatPhone(order.sender_phone || order.customer_phone)}</span>
                     </div>
-                    <span className={`ml-3 max-w-[calc(100%-0.75rem)] truncate rounded px-1 py-0.5 text-[9px] font-bold ${orderType.color}`} title={orderType.detail}>{orderType.label}</span>
+                    {(orderType.key === 'ussd_online' || orderType.key === 'sms_offline') && (
+                      <span className={`ml-3 max-w-[calc(100%-0.75rem)] truncate rounded px-1 py-0.5 text-[9px] font-bold ${orderType.color}`} title={orderType.detail}>{orderType.label}</span>
+                    )}
                   </div>
                   <span className="text-[11px] text-center font-medium text-gray-800 dark:text-white">{formatPhone(order.receiver_phone)}</span>
                   <div className="flex items-center justify-end gap-1">
