@@ -61,9 +61,9 @@ const getOrderType = (order: Pick<OrderDetail, 'payment_source' | 'delivery_note
 
   switch (source.toLowerCase()) {
     case 'ussd_online':
-      return { key: 'ussd_online', label: 'Online', detail: 'Online', color: 'bg-blue-100 text-blue-700' };
+      return { key: 'ussd_online', label: 'On', detail: 'Online', color: 'bg-blue-100 text-blue-700' };
     case 'sms_offline':
-      return { key: 'sms_offline', label: 'Offline', detail: 'Offline (SMS)', color: 'bg-orange-100 text-orange-700' };
+      return { key: 'sms_offline', label: 'Off', detail: 'Offline (SMS)', color: 'bg-orange-100 text-orange-700' };
     case 'manual':
       return { key: 'manual', label: 'Manual', detail: 'Manual', color: 'bg-purple-100 text-purple-700' };
     case 'auto_topup':
@@ -72,7 +72,7 @@ const getOrderType = (order: Pick<OrderDetail, 'payment_source' | 'delivery_note
     case 'salaam_bank':
     case 'bank_auto':
     case 'bank_manual':
-      return { key: 'salaam_bank', label: 'Salaam Bank', detail: 'Salaam Bank', color: 'bg-emerald-100 text-emerald-700' };
+      return { key: 'salaam_bank', label: 'Salaam', detail: 'Salaam Bank', color: 'bg-emerald-100 text-emerald-700' };
     default:
       return { key: source.toLowerCase(), label: source, detail: source, color: 'bg-gray-100 text-gray-600' };
   }
@@ -375,17 +375,13 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
                   onClick={() => setExpandedId(isExpanded ? null : order.id)}
                   className="w-full grid grid-cols-3 items-center px-3 py-2.5 text-left active:bg-gray-50 dark:active:bg-gray-750"
                 >
-                  <div className="min-w-0 flex flex-col items-start gap-1">
-                    <div className="flex items-center gap-1 min-w-0 max-w-full">
-                      <span className={`w-2 h-2 rounded-full flex-shrink-0 ${displayStatus === 'delivered' ? 'bg-green-500' : displayStatus === 'failed' || displayStatus === 'timeout' ? 'bg-red-500' : 'bg-yellow-400'}`} />
-                      <span className="text-[11px] font-medium text-gray-800 dark:text-white truncate">{formatPhone(order.sender_phone || order.customer_phone)}</span>
-                    </div>
-                    {(orderType.key === 'ussd_online' || orderType.key === 'sms_offline') && (
-                      <span className={`ml-3 max-w-[calc(100%-0.75rem)] truncate rounded px-1 py-0.5 text-[9px] font-bold ${orderType.color}`} title={orderType.detail}>{orderType.label}</span>
-                    )}
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className={`w-2 h-2 rounded-full flex-shrink-0 ${displayStatus === 'delivered' ? 'bg-green-500' : displayStatus === 'failed' || displayStatus === 'timeout' ? 'bg-red-500' : 'bg-yellow-400'}`} />
+                    <span className="text-[11px] font-medium text-gray-800 dark:text-white truncate">{formatPhone(order.sender_phone || order.customer_phone)}</span>
+                    <span className={`flex-shrink-0 rounded px-1 py-0.5 text-[9px] font-bold ${orderType.color}`} title={orderType.detail}>{orderType.label}</span>
                   </div>
                   <span className="text-[11px] text-center font-medium text-gray-800 dark:text-white">{formatPhone(order.receiver_phone)}</span>
-                  <div className="flex items-center justify-end gap-1">
+                  <div className="flex items-center justify-end gap-1 min-w-0">
                     <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400">${Number(order.selling_price).toFixed(2)}</span>
                     <ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                   </div>
