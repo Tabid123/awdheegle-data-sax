@@ -69,25 +69,26 @@ async function getJwtKey(): Promise<CryptoKey> {
   );
 }
 
-function last9(phone: string | null | undefined): string | null {
-  if (!phone) return null;
-  const digits = String(phone).replace(/\D/g, '');
-  if (digits.length < 9) return null;
-  return digits.slice(-9);
-}
 
-function parsePhones(narration: string | null | undefined): { sender: string | null; receiver: string | null } {
-  if (!narration) return { sender: null, receiver: null };
-  // Salaam Bank: the sender is explicitly identified after By:, not the reference number.
-  if (/\bBy\s*:/i.test(narration)) {
-    const sender = narration.match(/\bBy\s*:\s*(\+?\d{9,15})(?!\d)/i)?.[1] ?? null;
-    const receiver = narration.split('#').map(v => v.trim()).find(v => /^\+?\d{9,15}$/.test(v)) ?? null;
-    return { sender, receiver };
-  }
-  const re = /(?:\+?252)?[0-9]{9,12}/g;
-  const matches = narration.match(re) || [];
-  const cleaned = matches.map((m) => m.replace(/^\+?252/, '')).filter((d) => d.length >= 9);
-  return { sender: cleaned[0] || null, receiver: cleaned[1] || null };
+async function stageBankReceipt(db:any,id:string) {
+ const {data:r,error}=await db.rpc('salaam_stage_direct_topup',{p_receipt_id:id,p_verified_provider:null});
+ if(error||!r)throw new Error('Receipt staging failed');
+ if(r.state!=='ready')return r.state;
+ const {data:o,error:oe}=await db.rpc('salaam_create_direct_order',{p_receipt_id:id});
+ if(oe||!o)throw new Error('Order requires reconciliation');
+ if(o.state!=='created')return o.state;
+ const {data:c,error:ce}=await db.rpc('salaam_claim_direct_dispatch',{p_receipt_id:id});
+ if(ce||!c)throw new Error('Dispatch uncertain');
+ if(c.state!=='processing'||!c.attempt_id)return c.state;
+ const base=Deno.env.get('SUPABASE_URL')!,service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+ let note='Activation request uncertain; reconcile existing order';
+ try {
+  const res=await fetch(base+'/functions/v1/activate-package',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json','Authorization':'Bearer '+service,'apikey':service},body:JSON.stringify({orderId:c.order_id,providerName:c.provider_name,receiverPhone:c.receiver_phone}),signal:AbortSignal.timeout(12000)});
+  note='Activation HTTP '+res.status; await res.body?.cancel();
+ } catch { /* never issue a second activation for the same receipt */ }
+ const {data:f,error:fe}=await db.rpc('salaam_finish_direct_dispatch',{p_receipt_id:id,p_attempt:c.attempt_id,p_note:note});
+ if(fe)throw new Error('Dispatch requires reconciliation');
+ return f;
 }
 
 Deno.serve(async (req) => {
@@ -152,7 +153,8 @@ Deno.serve(async (req) => {
     const drCr = (p.dr_cr || '').trim().toLowerCase();
     const currency = (p.currency_code || '').trim().toUpperCase();
     const ignored = (drCr !== '' && drCr !== 'cr') || (currency !== '' && currency !== 'USD') || (bankFormat && (drCr !== 'cr' || currency !== 'USD'));
-    const { sender, receiver } = parsePhones(p.narration);
+
+
     const success = (extra: Record<string, unknown>) => json(bankFormat
       ? { message: 'Success', status: true }
       : { status: true, message: 'Success', ok: true, tran_no: p.tran_no, ...extra });
@@ -175,9 +177,8 @@ Deno.serve(async (req) => {
       user_id_field: p.user_id_field ?? null,
       charge_amt: p.charge_amt ?? null,
       raw_payload: raw,
-      parsed_sender_phone: sender,
-      parsed_receiver_phone: receiver,
       match_status: ignored ? 'ignored_debit' : 'unmatched',
+      match_notes: ignored ? 'Non-credit or non-USD transaction' : 'Awaiting bank validation',
     };
 
     // Idempotent upsert on tran_no. Only insert if it doesn't exist.
@@ -213,51 +214,8 @@ Deno.serve(async (req) => {
       return success({ match_status: 'ignored_debit' });
     }
 
-    // Auto-match for credits
-    let finalStatus = 'unmatched';
-    if (sender && last9(sender)) {
-      const senderLast9 = last9(sender);
-      const since = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
-      const { data: pendings } = await supabase
-        .from('pending_online_payments')
-        .select('id, sender_phone, expected_amount, created_at')
-        .eq('status', 'pending')
-        .gt('created_at', since)
-        .order('created_at', { ascending: false })
-        .limit(50);
-
-      const match = (pendings || []).find((r) => {
-        const l = last9(r.sender_phone);
-        return l && l === senderLast9 && Math.abs(Number(r.expected_amount) - Number(p.tran_amt)) <= 0.01;
-      });
-
-      if (match) {
-        await supabase
-          .from('pending_online_payments')
-          .update({ status: 'matched', matched_at: new Date().toISOString() })
-          .eq('id', match.id);
-
-        await supabase
-          .from('bank_transactions')
-          .update({
-            match_status: 'matched',
-            matched_payment_id: match.id,
-            processed_at: new Date().toISOString(),
-          })
-          .eq('id', inserted.id);
-
-        finalStatus = 'matched';
-
-        // Fire-and-forget activate-package
-        supabase.functions
-          .invoke('activate-package', {
-            body: { pendingPaymentId: match.id, source: 'bank_auto', tranNo: p.tran_no },
-          })
-          .catch((e) => console.error('activate-package invoke failed', e));
-      }
-    }
-
-    return success({ match_status: finalStatus });
+    const state=await stageBankReceipt(supabase,inserted.id);
+    return success({ match_status: state });
   } catch (e) {
     console.error('bank-push-transaction error', e);
     return json({ status: false, error: 'internal_error' }, 500);

@@ -212,12 +212,7 @@ const SimpleAdminDashboard = () => {
         }
       }
 
-      let unmatchedQuery = supabase.from('payment_receipts').select('id', { count: 'exact', head: true }).eq('status', 'unmatched');
-      if (useCustomDate) {
-        unmatchedQuery = unmatchedQuery.gte('created_at', customStartISO).lt('created_at', customEndISO);
-      } else {
-        unmatchedQuery = unmatchedQuery.gte('created_at', periodStartISO);
-      }
+      const unmatchedQuery = (supabase as any).rpc('bank_unmatched_snapshot', { p_start: useCustomDate ? customStartISO : periodStartISO, p_end: useCustomDate ? customEndISO : null, p_count_only: true });
 
       // Look back 12 hours of SMS to recover the latest reported balance per SIM
       // (kept small on purpose: sms_body is the heaviest payload we transfer).
@@ -290,7 +285,8 @@ const SimpleAdminDashboard = () => {
       const OFFLINE_THRESHOLD = 5 * 60 * 1000;
       const now = Date.now();
       const devicesOnline = deviceList.filter(d => d.last_ping_at && (now - new Date(d.last_ping_at).getTime()) < OFFLINE_THRESHOLD).length;
-      const unmatchedCount = unmatchedRes.count ?? 0;
+      if (unmatchedRes.error) throw unmatchedRes.error;
+      const unmatchedCount = Number(unmatchedRes.data?.total ?? 0);
 
       // Alert logic: play sound if new unmatched/failed appear
       const alertTotal = unmatchedCount + todayFailed;
@@ -434,7 +430,7 @@ const SimpleAdminDashboard = () => {
 
   // Real-time: auto-refresh when orders, devices, balances, or delivery queue change
   useRealtimeRefresh(
-    ['orders', 'android_devices', 'sim_balances', 'delivery_queue', 'payment_receipts', 'payment_sms_log', 'sms_logs', 'offline_registrations', 'auto_topup_numbers', 'device_offline_alerts'],
+    ['orders', 'android_devices', 'sim_balances', 'delivery_queue', 'payment_receipts', 'bank_transactions', 'payment_sms_log', 'sms_logs', 'offline_registrations', 'auto_topup_numbers', 'device_offline_alerts'],
     fetchDataCb,
     800,
     { notify: notificationsEnabled, lang: isSo ? 'so' : 'en' }
