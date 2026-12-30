@@ -1,6 +1,7 @@
 // @ts-nocheck
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
+import { useBankUnmatched, BankUnmatchedPanel } from './BankUnmatchedPanel';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
@@ -121,6 +122,9 @@ function getUnmatchedReason(payment: any): { icon: React.ReactNode; title: strin
 
 const UnmatchedPayments = () => {
   const [unmatchedPayments, setUnmatchedPayments] = useState<any[]>([]);
+  const bank = useBankUnmatched();
+  const bankDuplicateIds = new Set(bank.snapshot?.duplicate_sms_ids || []);
+  const visibleSms = unmatchedPayments.filter(p=>!bankDuplicateIds.has(p.id));
   const [isLoading, setIsLoading] = useState(true);
   const [registerPayment, setRegisterPayment] = useState<any | null>(null);
   const [providers, setProviders] = useState<any[]>([]);
@@ -278,14 +282,15 @@ const UnmatchedPayments = () => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>⚠️ Unmatched Payments ({unmatchedPayments?.length || 0})</CardTitle>
+        <CardTitle>⚠️ Unmatched Payments ({bank.snapshot ? bank.snapshot.total : visibleSms.length})</CardTitle>
       </CardHeader>
       <CardContent>
-        {unmatchedPayments && unmatchedPayments.length > 0 ? (
+        <BankUnmatchedPanel rows={bank.snapshot?.bank || []} failed={bank.error} refresh={bank.refresh}/>
+        {visibleSms.length > 0 ? (
           <>
             {/* Mobile Card View */}
             <div className="md:hidden space-y-2">
-              {unmatchedPayments.map((payment) => {
+              {visibleSms.map((payment) => {
                 const reason = getUnmatchedReason(payment);
                 return (
                   <div key={payment.id} className="border rounded-lg p-3 bg-card text-xs space-y-2">
@@ -323,7 +328,7 @@ const UnmatchedPayments = () => {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {unmatchedPayments.map((payment) => {
+                  {visibleSms.map((payment) => {
                     const reason = getUnmatchedReason(payment);
                     return (
                       <TableRow key={payment.id}>
@@ -350,7 +355,7 @@ const UnmatchedPayments = () => {
           </>
         ) : (
           <div className="text-center py-8 text-muted-foreground">
-            <p>✅ No unmatched payments</p>
+            <p>✅ Ma jiro lacag SMS oo unmatched ah</p>
           </div>
         )}
       </CardContent>
