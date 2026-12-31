@@ -17,7 +17,12 @@ Deno.serve(async(req)=>{
   if(adminError||admin!==true)return json({error:'Forbidden'},403);
   const body=await req.json();
   if(!uuid.test(body?.receiptId??'')||!uuid.test(body?.packageId??'')||typeof body?.receiver!=='string'||!/^(\+?252|0)?[0-9]{9}$/.test(body.receiver.trim()))return json({error:'Invalid receiver or package'},400);
-  const {data:r,error}=await db.rpc('bank_manual_create',{p_id:body.receiptId,p_receiver:body.receiver.trim(),p_package:body.packageId,p_admin:uid});
+  const args={p_id:body.receiptId,p_receiver:body.receiver.trim(),p_package:body.packageId,p_admin:uid};
+  const hasSelectedPrice=body.selectedPrice!==undefined;
+  if(hasSelectedPrice&&(typeof body.selectedPrice!=='number'||!Number.isFinite(body.selectedPrice)||body.selectedPrice<=0))return json({error:'Invalid selected price'},400);
+  const {data:r,error}=hasSelectedPrice
+    ?await db.rpc('bank_manual_create_selected',{...args,p_selected_price:body.selectedPrice})
+    :await db.rpc('bank_manual_create',args);
   if(error||!r)return json({error:'Order not confirmed; refresh before retrying'},503);
   if(r.state!=='reserved')return json(r);
   let note='Manual dispatch uncertain; review existing order; do not resend automatically';
