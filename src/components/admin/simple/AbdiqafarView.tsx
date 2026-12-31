@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useRealtimeRefresh } from '@/hooks/useRealtimeRefresh';
 import { LazyFallback, EmptyState, SearchInput, Paginator, usePagedList, formatPhone, formatDate, formatTime } from './shared';
@@ -87,10 +87,10 @@ const DetailRow = ({ label, value, bold }: { label: string; value: string; bold?
 
 const StatusBadge = ({ status }: { status: string }) => {
   const colors = status === 'delivered' ? 'bg-green-500 text-white' :
-    status === 'failed' || status === 'timeout' ? 'bg-red-500 text-white' :
+    ['failed','timeout','verification_required'].includes(status) ? 'bg-red-500 text-white' :
     status === 'pending' ? 'bg-yellow-400 text-yellow-900' :
     status === 'processing' ? 'bg-blue-500 text-white' : 'bg-gray-400 text-white';
-  const label = status === 'delivered' ? 'Successfully' : status === 'failed' ? 'Failed' :
+  const label = status === 'delivered' ? 'Successfully' : status === 'verification_required' ? 'Verification required' : status === 'failed' ? 'Failed' :
     status === 'timeout' ? 'Timeout' : status === 'pending' ? 'Pending' :
     status === 'processing' ? 'Processing' : status;
   return <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${colors}`}>{label}</span>;
@@ -102,9 +102,11 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'pending' | 'delivered' | 'failed'>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [retryDialog, setRetryDialog] = useState<{ id: string; receiver: string } | null>(null);
+  const [retryDialog, setRetryDialog] = useState<{ id: string; receiver: string; packageName: string; providerName: string; status: string; requestId: string } | null>(null);
   const [retryPhone, setRetryPhone] = useState('');
   const [retrySaving, setRetrySaving] = useState(false);
+  const retryLock = useRef(false);
+  const [retryAcknowledged, setRetryAcknowledged] = useState(false);
   const todayStr = () => {
     const d = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -229,7 +231,7 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
   const filtered = orders.filter(o => {
     if (filter === 'pending') return o.delivery_status === 'pending' || o.delivery_status === 'processing';
     if (filter === 'delivered') return o.delivery_status === 'delivered';
-    if (filter === 'failed') return o.delivery_status === 'failed' || o.delivery_status === 'timeout';
+    if (filter === 'failed') return ['failed','timeout','verification_required'].includes(o.delivery_status || o.status);
     return true;
   }).filter(o => !search || 
     o.receiver_phone?.includes(search) || 
@@ -258,49 +260,47 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
 
   const openRetryDialog = (id: string) => {
     const order = orders.find(o => o.id === id);
-    if (!order) return;
-    setRetryDialog({ id, receiver: order.receiver_phone });
+    if (!order || retryLock.current) return;
+    setRetryDialog({ id, receiver: order.receiver_phone, packageName: order.package_name, providerName: order.provider_name || '', status: order.delivery_status || order.status, requestId: crypto.randomUUID() });
     setRetryPhone(order.receiver_phone || '');
+    setRetryAcknowledged(false);
   };
 
   const confirmRetry = async () => {
-    if (!retryDialog) return;
+    if (!retryDialog || retryLock.current || !retryAcknowledged) return;
     const phone = (retryPhone || '').trim();
-    if (!phone) { toast.error(isSo ? 'Lambarka geli' : 'Enter phone'); return; }
-    const order = orders.find(o => o.id === retryDialog.id);
+    if (!/^(\+?252|0)?[0-9]{9}$/.test(phone)) { toast.error(isSo ? 'Geli lambar sax ah' : 'Enter a valid phone'); return; }
+    retryLock.current = true;
     setRetrySaving(true);
     try {
-      const update: any = {
-        delivery_status: 'pending',
-        status: 'pending',
-        payment_status: 'matched',
-        delivered_at: null,
-        delivery_notes: null,
-      };
-      if (phone !== retryDialog.receiver) update.receiver_phone = phone;
-      const { error } = await supabase.from('orders').update(update).eq('id', retryDialog.id);
-      if (error) { toast.error(error.message); return; }
-
-      const { error: invokeError } = await supabase.functions.invoke('activate-package', {
-        body: {
-          orderId: retryDialog.id,
-          providerName: order?.provider_name || '',
-          receiverPhone: phone,
-        },
+      const { data, error } = await supabase.functions.invoke('admin-resend-order', {
+        body: { orderId: retryDialog.id, receiver: phone, requestId: retryDialog.requestId, confirmed: true },
       });
-      if (invokeError) { toast.error(invokeError.message); return; }
-
-      toast.success(isSo ? 'Dib loo diray' : 'Retrying...');
+      if (error) throw error;
+      if (data?.state === 'queued') {
+        toast.success(isSo ? 'Dib u dirista safka ayaa la geliyey' : 'Resend queued');
+        setRetryDialog(null);
+      } else if (data?.state === 'already_reserved' || data?.state === 'review') {
+        toast.error(isSo ? 'Dib u diris ayaa jirta ama u baahan hubin. Ha ku celin.' : 'Resend exists or requires review. Do not retry.');
+        setRetryDialog(null);
+      } else {
+        const reason = data?.reason;
+        toast.error(reason === 'package_unavailable' ? (isSo ? 'Xirmada hadda lama heli karo' : 'Package unavailable') : reason === 'delivery_in_progress' ? (isSo ? 'Diris kale ayaa weli socota' : 'Delivery still in progress') : reason === 'invalid_or_blocked_phone' ? (isSo ? 'Lambarka ma saxna ama waa xiran yahay' : 'Invalid or blocked phone') : (isSo ? 'Dib u dirista lama oggolaan' : 'Resend not allowed'));
+      }
+      void loadOrders();
+    } catch {
+      toast.error(isSo ? 'Natiijada lama xaqiijin. Cusboonaysii oo hubi dalabyada ka hor dib u diris kale.' : 'Outcome uncertain. Refresh and review before resending again.');
       setRetryDialog(null);
-      loadOrders();
+      void loadOrders();
     } finally {
+      retryLock.current = false;
       setRetrySaving(false);
     }
   };
 
   const pendingCount = orders.filter(o => o.delivery_status === 'pending' || o.delivery_status === 'processing').length;
   const deliveredCount = orders.filter(o => o.delivery_status === 'delivered').length;
-  const failedCount = orders.filter(o => o.delivery_status === 'failed' || o.delivery_status === 'timeout').length;
+  const failedCount = orders.filter(o => ['failed','timeout','verification_required'].includes(o.delivery_status || o.status)).length;
 
   return (
     <div className="space-y-3">
@@ -367,6 +367,7 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
             const displayStatus = order.delivery_status || order.status;
             const orderType = getOrderType(order);
             const isExpanded = expandedId === order.id;
+            const canResend = ['delivered','failed','timeout','verification_required','completed'].includes(displayStatus);
             
             return (
               <div key={order.id} className="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
@@ -461,14 +462,14 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
                       <DetailRow label="ID" value={order.id.slice(0, 8)} />
                     </div>
 
-                    {displayStatus !== 'delivered' && (
-                      <div className="px-3 py-2 border-t border-gray-100 dark:border-gray-700 flex gap-2">
-                        <button onClick={() => markDelivered(order.id)} className="flex items-center gap-1 px-2 py-1 bg-green-500 text-white rounded text-[10px] font-bold">
-                          <CheckCircle className="w-3 h-3" /> Dhamme
-                        </button>
-                        {(displayStatus === 'failed' || displayStatus === 'timeout') && (
-                          <button onClick={() => openRetryDialog(order.id)} className="flex items-center gap-1 px-2 py-1 bg-orange-500 text-white rounded text-[10px] font-bold">
-                            <RotateCcw className="w-3 h-3" /> Dib u Dir
+                    {(displayStatus !== 'delivered' || canResend) && (
+                      <div className="px-3 py-3 border-t border-gray-100 dark:border-gray-700 flex gap-2">
+                        {displayStatus !== 'delivered' && <button onClick={() => markDelivered(order.id)} className="flex items-center justify-center gap-1 px-3 py-2 bg-green-500 text-white rounded-lg text-xs font-bold">
+                          <CheckCircle className="w-3.5 h-3.5" /> Dhamme
+                        </button>}
+                        {canResend && (
+                          <button disabled={retrySaving} onClick={() => openRetryDialog(order.id)} className="flex flex-1 items-center justify-center gap-2 px-3 py-2 bg-orange-500 text-white rounded-lg text-xs font-bold disabled:opacity-60">
+                            <RotateCcw className="w-3.5 h-3.5" /> {isSo ? 'Dib u Dir' : 'Resend'}
                           </button>
                         )}
                       </div>
@@ -482,16 +483,21 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
         </div>
       )}
       {retryDialog && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-4" onClick={() => setRetryDialog(null)}>
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-4" onClick={() => { if (!retryLock.current) setRetryDialog(null); }}>
           <div className="bg-white dark:bg-gray-800 rounded-2xl w-full max-w-sm p-4 space-y-3" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-gray-900 dark:text-white">
                 {isSo ? 'Dib u Dir Dalabka' : 'Resend Order'}
               </h3>
-              <button onClick={() => setRetryDialog(null)} className="p-1 text-gray-400 hover:text-gray-600">
+              <button disabled={retrySaving} onClick={() => { if (!retryLock.current) setRetryDialog(null); }} className="p-1 text-gray-400 hover:text-gray-600">
                 <X className="w-4 h-4" />
               </button>
             </div>
+            <div className="rounded-lg bg-gray-50 dark:bg-gray-700 p-2 text-xs">
+              <p className="font-semibold">{retryDialog.providerName} · {retryDialog.packageName}</p>
+              <p>{isSo ? 'Dalabka asalka ah' : 'Original order'}: {retryDialog.id.slice(0,8)}</p>
+            </div>
+            <p className="rounded-lg border border-orange-200 bg-orange-50 p-2 text-xs text-orange-800">{isSo ? 'Dib u diristu waxay samaynaysaa diris cusub oo kharash leh. Hubi SMS-ka iyo lambarka; dalabkii hore lama tirtirayo, lacag cusub oo iib ahna lama diiwaangelinayo.' : 'Resending creates a new chargeable delivery. Check the SMS and number; the original stays unchanged and no new sale is recorded.'}</p>
             <div className="space-y-1">
               <label className="text-[11px] font-bold text-gray-600 dark:text-gray-400">
                 {isSo ? 'Lambarka lacagta lagu shubaayo' : 'Receiver phone'}
@@ -507,16 +513,20 @@ export const AbdiqafarView = ({ isSo }: { isSo: boolean }) => {
                 {isSo ? 'Hubi lambarka, kadibna riix Dib u Dir.' : 'Verify the number, then tap Resend.'}
               </p>
             </div>
+            <label className="flex items-start gap-2 text-xs">
+              <input type="checkbox" className="mt-0.5" checked={retryAcknowledged} disabled={retrySaving} onChange={e => setRetryAcknowledged(e.target.checked)} />
+              <span>{isSo ? 'Waan hubiyey, waxaan rabaa in xirmada mar kale la diro.' : 'I have checked the delivery and want to send again.'}</span>
+            </label>
             <div className="flex gap-2 pt-1">
               <button
-                onClick={() => setRetryDialog(null)}
+                disabled={retrySaving} onClick={() => { if (!retryLock.current) setRetryDialog(null); }}
                 className="flex-1 py-2 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-lg text-sm font-bold"
               >
                 {isSo ? 'Jooji' : 'Cancel'}
               </button>
               <button
                 onClick={confirmRetry}
-                disabled={retrySaving}
+                disabled={retrySaving || !retryAcknowledged}
                 className="flex-1 py-2 bg-orange-500 text-white rounded-lg text-sm font-bold flex items-center justify-center gap-1 disabled:opacity-60"
               >
                 <RotateCcw className="w-3.5 h-3.5" /> {isSo ? 'Dib u Dir' : 'Resend'}
