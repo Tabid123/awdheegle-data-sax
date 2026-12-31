@@ -97,7 +97,7 @@ export function BankUnmatchedPanel({rows,failed,refresh}:{rows:BankReceipt[];fai
     if(!target||busy||!selectedPackage||!/^(\+?252|0)?[0-9]{9}$/.test(receiver.trim())){setMessage('Geli lambar sax ah oo dooro xirmo');return;}
     setBusy(true);setMessage('');
     try{
-      const {data,error}=await supabase.functions.invoke('bank-manual-match',{body:{receiptId:target.id,receiver:receiver.trim(),packageId}});
+      const {data,error}=await supabase.functions.invoke('bank-manual-match',{body:{receiptId:target.id,receiver:receiver.trim(),packageId,selectedPrice:Number(selectedPackage.selling_price)}});
       if(error)throw error;
       if(data?.state==='delivered')setMessage('Xirmadii waa la gaarsiiyey; lacagta waa la waafajiyey.');
       else if(data?.state==='queued')setMessage('Dalabka waa la abuuray oo safka dirista ayuu ku jiraa. Lama dirayo mar labaad.');
