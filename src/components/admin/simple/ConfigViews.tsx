@@ -146,7 +146,7 @@ const EMPTY_PKG = {
   description: '',
   package_name: '', data_amount: '', selling_price: '', cost_price: '', secret_price: '', allowed_phone_lengths: '9', allowed_phone_prefixes: '',
   validity_days: '30', provider_id: '', category_id: '', ussd_code: '', connection_type_label: 'Data',
-  menu1: '', menu2: '', menu3: '', sim_password: '', is_ussd_only: false, is_discovery_root: false,
+  menu1: '', menu2: '', menu3: '', sim_password: '', is_ussd_only: false, is_discovery_root: false, bank_auto_preferred: false,
 };
 
 // USSD flow presets — the dial part only. Menus live in Menu1/2/3.
@@ -249,6 +249,14 @@ export const PackagesCustomView = ({ isSo }: { isSo: boolean }) => {
       return;
     }
     const sellingPriceNum = Number(newPkg.selling_price);
+    if (newPkg.bank_auto_preferred) {
+      if (!Number.isFinite(sellingPriceNum) || sellingPriceNum <= 0 || Number(newPkg.cost_price) <= 0 || newPkg.is_ussd_only || newPkg.is_discovery_root) {
+        toast.error(isSo ? 'Xirmadani kuma habboona dirista bankiga.' : 'This package is not eligible for bank auto-delivery.'); return;
+      }
+      const conflict = packages.find(p => p.id !== editingId && p.provider_id === newPkg.provider_id && Number(p.selling_price) === sellingPriceNum && p.bank_auto_preferred);
+      if (conflict) { toast.error((isSo ? 'Marka hore ka saar Bank Default xirmada: ' : 'First remove Bank Default from: ') + conflict.package_name); return; }
+      if (!confirm(isSo ? 'Marka xirmooyin isku shirkad iyo isku qiimo leh la helo, bankigu xirmadan ayuu dooran doonaa. Ma xaqiijinaysaa?' : 'When several eligible packages share this provider and price, this package will be selected for direct bank delivery. Confirm?')) return;
+    }
     const secretArr = String(newPkg.secret_price || '')
       .split(/[,\s]+/).map(s => s.trim()).filter(Boolean)
       .map(Number).filter(n => !isNaN(n) && n > 0);
@@ -268,6 +276,7 @@ export const PackagesCustomView = ({ isSo }: { isSo: boolean }) => {
       sim_password: newPkg.sim_password || null,
       is_ussd_only: !!newPkg.is_ussd_only,
       is_discovery_root: !!newPkg.is_discovery_root,
+      bank_auto_preferred: !!newPkg.bank_auto_preferred,
       connection_type_label: newPkg.connection_type_label,
       allowed_phone_lengths: allowedPhoneLengths,
       allowed_phone_prefixes: allowedPhonePrefixes.length ? allowedPhonePrefixes : null,
@@ -300,7 +309,7 @@ export const PackagesCustomView = ({ isSo }: { isSo: boolean }) => {
       validity_days: item.validity_days || '30', provider_id: item.provider_id || '',
       category_id: item.category_id || '', ussd_code: parts.dial, connection_type_label: item.connection_type_label || 'Data',
       menu1: parts.menu1, menu2: parts.menu2, menu3: parts.menu3,
-      sim_password: item.sim_password || '', is_ussd_only: !!item.is_ussd_only, is_discovery_root: !!item.is_discovery_root,
+      sim_password: item.sim_password || '', is_ussd_only: !!item.is_ussd_only, is_discovery_root: !!item.is_discovery_root, bank_auto_preferred: !!item.bank_auto_preferred,
     });
     setShowAdd(true); setExpandedId(null);
   };
@@ -328,7 +337,7 @@ export const PackagesCustomView = ({ isSo }: { isSo: boolean }) => {
             <div className="text-[11px] text-gray-400">{item.data_amount} · {item.validity_days}d</div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="font-bold text-sm text-purple-600">${Number(item.selling_price).toFixed(2)}</span>
+            <span className="font-bold text-sm text-purple-600">${Number(item.selling_price).toFixed(2)}</span>{item.bank_auto_preferred && <span className="text-[10px] text-blue-600 font-bold">Bank Default</span>}
             <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${item.is_active ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{item.is_active ? 'On' : 'Off'}</span>
             <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
           </div>
@@ -509,6 +518,13 @@ export const PackagesCustomView = ({ isSo }: { isSo: boolean }) => {
             <div className="text-[10px] font-mono text-muted-foreground break-all">
               {composeUssdTemplate(newPkg.ussd_code, [newPkg.menu1, newPkg.menu2, newPkg.menu3]) || '—'}
             </div>
+          </div>
+          <div className="rounded-lg border border-blue-200 dark:border-blue-800 p-3 space-y-1">
+            <label className="flex items-center gap-2 text-xs font-bold">
+              <input type="checkbox" checked={newPkg.bank_auto_preferred} onChange={e => setNewPkg(p => ({...p, bank_auto_preferred: e.target.checked}))} />
+              {isSo ? 'Bank Default — Xirmada mudnaanta leh' : 'Bank Default — Preferred package'}
+            </label>
+            <p className="text-[11px] text-muted-foreground">{isSo ? 'Marka laba xirmo oo isku shirkad iyo isku qiimo ah ay u qalmaan lacagta bankiga, xirmadan ayaa si toos ah loo dooranayaa. Hal xirmo ayaa qiimo kasta loo dooran karaa.' : 'Resolve direct bank payments with multiple eligible packages of the same provider and price. Only one default per provider and price.'}</p>
           </div>
           <div>
             <input value={newPkg.secret_price} onChange={e => setNewPkg(p => ({...p, secret_price: e.target.value}))} placeholder="🔒 Secret Prices (e.g. 0.01, 0.03, 0.04)" className="w-full px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-sm outline-none" />
